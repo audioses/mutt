@@ -119,3 +119,15 @@ def test_untranslated_filter_counts_plural_forms(po_path):
 
     plural["target_plurals"] = {"0": "%d dosya", "1": "%d dosya"}
     assert not is_entry_untranslated(plural)
+
+
+def test_target_language_comes_from_the_header(po_path):
+    units, _ = FormatManager().load_file(po_path)
+    assert {u.target_language for u in units} == {"tr"}
+
+
+def test_no_language_header_leaves_target_language_empty(tmp_path):
+    path = tmp_path / "bare.po"
+    path.write_text('msgid "word"\nmsgstr ""\n', encoding="utf-8")
+    units, _ = FormatManager().load_file(path)
+    assert units[0].target_language == ""

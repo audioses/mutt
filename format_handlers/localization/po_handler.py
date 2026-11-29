@@ -74,12 +74,15 @@ class POHandler(FormatHandler):
             # We wrap them in FormatHandlerError for consistency.
             raise FormatHandlerError(f"Failed to parse PO file: {e}") from e
 
+        # PO headers only record the target ("Language: tr"); msgids carry no source code.
+        target_language = po_file.metadata.get('Language', '').strip()
+
         units = []
         for i, entry in enumerate(po_file):
             if entry.obsolete:
                 continue
 
-            unit = TranslationUnit()
+            unit = TranslationUnit(target_language=target_language)
             unit.id = str(i)
             unit.source = entry.msgid
             unit.target = entry.msgstr

@@ -23,6 +23,8 @@ def on_open_file(frame, event):
                     frame.po_file_path = path
                     frame.last_save_path = None  # fresh source → ask where to save first time
                     translation_units, handler = frame.format_manager.load_file(path)
+                    # Take the target language from the file (PO "Language:" header) when it has one.
+                    frame.target_language = next((u.target_language for u in translation_units if u.target_language), frame.target_language)
                     frame.all_po_entries = LegacyCompatibilityAdapter.to_legacy_format(translation_units)
                     frame.file_type = handler.format_name if handler else 'unknown'
                     frame.show_translation_interface()
@@ -45,6 +47,8 @@ def on_open_project(frame, event):
                     frame.po_file_path = path
                     frame.last_save_path = None  # fresh source → ask where to save first time
                     translation_units, handler = frame.format_manager.load_file(path)
+                    # Take the target language from the file (PO "Language:" header) when it has one.
+                    frame.target_language = next((u.target_language for u in translation_units if u.target_language), frame.target_language)
                     frame.all_po_entries = LegacyCompatibilityAdapter.to_legacy_format(translation_units)
                     frame.file_type = handler.format_name if handler else 'unknown'
                     frame.show_translation_interface()
