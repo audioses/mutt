@@ -283,7 +283,7 @@ class MainFrame(wx.Frame):
 
     def on_show_search_dialog(self, event):
         if not self.translated_po_entries: return
-        if self.search_dialog: self.search_dialog.Raise(); return
+        if self.search_dialog: self.search_dialog.reopen(); return
         self.search_dialog = SearchDialog(self); self.search_dialog.Show()
 
     def on_show_jump_dialog(self, event):
@@ -1378,6 +1378,10 @@ class MainFrame(wx.Frame):
                 mgr.stop(flush=True, delete=True)
         except Exception:  # noqa: BLE001
             self.logger.warning("Autosave shutdown failed", exc_info=True)
+        # The Find dialog only hides on close; a live hidden dialog keeps the app running.
+        if self.search_dialog:
+            self.search_dialog.Destroy()
+            self.search_dialog = None
         event.Skip()
 
 

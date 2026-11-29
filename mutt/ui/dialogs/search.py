@@ -45,5 +45,11 @@ class SearchDialog(wx.Dialog):
         self.parent.find_entry(self.search_text.GetValue(), self.scope_radio.GetSelection(), forward=True)
 
     def on_close(self, event):
-        self.parent.search_dialog = None # Let the parent know we're gone
-        self.Destroy()
+        # Hide, don't destroy: the search text and scope must survive to the next Find.
+        self.Hide()
+
+    def reopen(self):
+        self.Show()
+        self.Raise()
+        self.search_text.SetFocus()
+        self.search_text.SelectAll()  # typing replaces the old term; arrows keep it
