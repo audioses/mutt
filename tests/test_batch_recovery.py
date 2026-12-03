@@ -114,3 +114,17 @@ def test_truncated_reply_is_halved_not_fatal(monkeypatch):
     assert out == [f"T:{c}" for c in "abcdefgh"]
     assert calls[0] == 8  # tried whole first, then halved down to size
 
+
+
+def test_wrong_length_reply_is_never_trimmed_to_fit(monkeypatch):
+    """An extra item in the middle used to be cut off the end, shifting every
+    later translation onto the wrong string. It must raise (and be halved)."""
+    t = _translator(monkeypatch)
+    replies = iter([
+        '{"translated_texts": ["A", "extra", "B"]}',  # 3 for 2
+        '{"translated_texts": ["A", "extra", "B"]}',  # strict retry: same
+    ])
+    monkeypatch.setattr(t, "_execute_prompt_with_usage",
+                        lambda *a, **k: (next(replies), {"prompt_tokens": 1, "completion_tokens": 1}))
+    with pytest.raises(ValueError, match="malformed list"):
+        t._process_batch_once(["a", "b"], "en", "tr", "")

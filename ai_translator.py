@@ -7,6 +7,7 @@ import re
 from local_model_manager import LocalModelManager
 from mutt.logic.plurals import plural_forms, set_target_for_form
 from mutt.logic.notes import guidance_notes
+from mutt.logic.placeholders import placeholders_match
 
 # Share the MainFrame's logger so [OpenAI] traces land in mutt_debug.log.
 _logger = logging.getLogger("MUTT")
@@ -267,7 +268,10 @@ class AITranslator:
                 if k >= len(translated_texts):
                     break
                 target = result_entries[entry_positions[id(entry)]]
-                target['fuzzy'] = False  # updated against the current source
+                src_text = entry.get('msgid', '') if form in (None, 0) else entry.get('source_plural', '')
+                # Updated against the current source - unless the placeholders
+                # disagree, which means the answer belongs to another string.
+                target['fuzzy'] = not placeholders_match(src_text, translated_texts[k])
                 if form is None:
                     target['msgstr'] = translated_texts[k]
                 elif form == 0:
@@ -403,8 +407,10 @@ class AITranslator:
             target = result_entries[job['index']]
             # Only an entry the model actually answered loses its fuzzy mark;
             # a cancelled run's untouched entries stay flagged as outdated.
-            target['fuzzy'] = False
             text = final_translated_texts[k]
+            # ...and only when its placeholders match the source: a mismatch
+            # means the model copied an outdated or neighbouring translation.
+            target['fuzzy'] = not placeholders_match(job['text'], text)
             if job['form'] is None:
                 target['msgstr'] = text
             elif job['form'] == 0:
@@ -723,31 +729,6 @@ class AITranslator:
             if isinstance(translated_texts, list) and len(translated_texts) == expected_count:
                 return translated_texts, usage
 
-            # Heuristic filtering: remove items that look diagnostic or not like proper translations.
-            def likely_translation(s: str) -> bool:
-                if not isinstance(s, str):
-                    return False
-                s_stripped = s.strip()
-                if len(s_stripped) == 0:
-                    return False
-                # Reject common diagnostic tokens and phrases (multilingual)
-                reject_patterns = [
-                    r'(?i)error', r'(?i)hata', r'(?i)token', r'(?i)glossary', r'(?i)chunk',
-                    r'(?i)youtube', r'%\(', r'AI süreci', r'MAX_TOKENS', r'Video', r'analiz', r'YouTube'
-                ]
-                for pat in reject_patterns:
-                    if re.search(pat, s_stripped):
-                        return False
-                # Accept reasonably short strings or sentences
-                if len(s_stripped.splitlines()) > 3:
-                    return False
-                return True
-
-            filtered = [s for s in translated_texts if likely_translation(s)]
-            if len(filtered) == expected_count:
-                print("Filtered model output matched expected count after removing diagnostics.")
-                return filtered, usage
-
             # If counts mismatch, attempt a strict retry that forces pure JSON with exact length.
             print(f"AI returned {len(translated_texts)} items but expected {expected_count}. Attempting strict JSON-only retry.")
             strict_system = (
@@ -777,30 +758,13 @@ class AITranslator:
                         pass
                     return strict_texts, usage
 
-                # If strict retry returned more items, truncate to expected_count.
-                if isinstance(strict_texts, list) and len(strict_texts) > expected_count:
-                    print(f"Strict retry returned {len(strict_texts)} items; truncating to the first {expected_count} items.")
-                    truncated = strict_texts[:expected_count]
-                    try:
-                        usage["prompt_tokens"] = usage.get("prompt_tokens", 0) + strict_usage.get("prompt_tokens", 0)
-                        usage["completion_tokens"] = usage.get("completion_tokens", 0) + strict_usage.get("completion_tokens", 0)
-                    except Exception:
-                        pass
-                    return truncated, usage
-
             except Exception as retry_exc:
                 # Log retry failure for debugging and continue to salvage original output if possible
                 print(f"Strict JSON retry failed: {retry_exc}")
 
-            # Salvage: if original had more items than expected, truncate and return (but log)
-            if isinstance(translated_texts, list) and len(translated_texts) > expected_count:
-                print(f"Warning: returning the first {expected_count} items from a response that contained {len(translated_texts)} items.")
-                salvaged = translated_texts[:expected_count]
-                log_filename = "ai_response_debug.log"
-                with open(log_filename, "w", encoding="utf-8") as f:
-                    f.write(response_text)
-                return salvaged, usage
-
+            # Never trim or filter a wrong-length list to fit: one dropped or extra
+            # item shifts every later translation onto the wrong string. Raise, and
+            # _process_batch halves the batch and asks again.
             # Cannot salvage: save raw response and raise
             error_message = f"AI returned a malformed list. Expected {expected_count} items, but got {len(translated_texts)}. Cannot proceed with this batch."
             print(error_message)
