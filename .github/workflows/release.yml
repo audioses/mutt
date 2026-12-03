@@ -22,6 +22,9 @@ jobs:
           pip install -r requirements.txt
           pip install pyinstaller
 
+      - name: Stamp build number for the updater
+        run: Set-Content -Path mutt/_build.py -Value "BUILD = ${{ github.run_number }}"
+
       - name: Build with PyInstaller
         run: pyinstaller --clean mutt.spec
 

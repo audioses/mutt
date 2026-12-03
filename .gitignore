@@ -71,3 +71,6 @@ diag_argos.py
 # One-off merged translation output
 /tr_merged.po
 /ceviri_ornekleri.md
+
+# Written by the release workflow (updater build number)
+mutt/_build.py

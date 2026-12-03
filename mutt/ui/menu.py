@@ -1,5 +1,7 @@
 import wx
 
+from mutt.updater import check_for_updates
+
 def create_menu_bar(frame):
     menu_bar = wx.MenuBar()
     file_menu = wx.Menu()
@@ -29,6 +31,10 @@ def create_menu_bar(frame):
     stats_item = tools_menu.Append(wx.ID_ANY, "Translation &Statistics...\tCtrl+T")
     menu_bar.Append(tools_menu, "&Tools")
 
+    help_menu = wx.Menu()
+    update_item = help_menu.Append(wx.ID_ANY, "Check for &Updates...")
+    menu_bar.Append(help_menu, "&Help")
+
     frame.SetMenuBar(menu_bar)
 
     frame.Bind(wx.EVT_MENU, frame.on_open_file, open_item)
@@ -44,4 +50,5 @@ def create_menu_bar(frame):
     frame.Bind(wx.EVT_MENU, frame.on_manage_exclusion_rules, manage_exclusion_rules_item) # NEW: Bind exclusion rules manager
     frame.Bind(wx.EVT_MENU, frame.on_export_exclusion_rules, export_exclusion_rules_item) # NEW: Bind export exclusion rules
     frame.Bind(wx.EVT_MENU, frame.on_show_statistics, stats_item)
+    frame.Bind(wx.EVT_MENU, lambda e: check_for_updates(frame, silent=False), update_item)
     frame.CreateStatusBar()

@@ -31,6 +31,7 @@ from mutt.secure_keys import (
     hydrate_config,
 )
 from mutt.ui.menu import create_menu_bar
+from mutt.updater import check_for_updates
 from mutt.ui.utils import on_ctrl_backspace
 from mutt.ui.translation_panel import create_translation_panel
 from mutt.ui.dynamic_panel import create_dynamic_panel
@@ -113,6 +114,7 @@ class MainFrame(wx.Frame):
         self.Bind(wx.EVT_CHAR_HOOK, on_ctrl_backspace)
 
         wx.CallAfter(self._offer_autosave_recovery)
+        wx.CallAfter(check_for_updates, self, True)
 
     def setup_logging(self):
         """Setup comprehensive logging for debugging crashes."""
@@ -1375,7 +1377,8 @@ class MainFrame(wx.Frame):
         try:
             mgr = getattr(self, "autosave_manager", None)
             if mgr is not None:
-                mgr.stop(flush=True, delete=True)
+                # An update restart keeps the autosave so the new build offers recovery.
+                mgr.stop(flush=True, delete=not getattr(self, "keep_autosave_on_close", False))
         except Exception:  # noqa: BLE001
             self.logger.warning("Autosave shutdown failed", exc_info=True)
         # The Find dialog only hides on close; a live hidden dialog keeps the app running.
