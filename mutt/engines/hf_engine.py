@@ -4,7 +4,7 @@ Hugging Face translation engine for MUTT.
 
 import os
 import logging
-from mutt.logic.placeholders import placeholders_match
+from mutt.logic.placeholders import placeholders_match, repair_placeholder_case
 from typing import List, Optional, Dict
 
 # HF_AVAILABLE flag and imports are now managed dynamically by _import_hf()
@@ -318,6 +318,8 @@ class HuggingFaceEngine:
         total = len(items)
         for idx, entry in enumerate(result_entries):
             if not entry.get("obsolete"):
+                if i < len(translated_texts):
+                    translated_texts[i] = repair_placeholder_case(texts[i], translated_texts[i])
                 result_entries[idx]["msgstr"] = translated_texts[i] if i < len(translated_texts) else ""
                 if i < len(translated_texts):
                     # Updated against the current source, unless the placeholders disagree.

@@ -7,7 +7,7 @@ import re
 from local_model_manager import LocalModelManager
 from mutt.logic.plurals import plural_forms, set_target_for_form
 from mutt.logic.notes import guidance_notes
-from mutt.logic.placeholders import placeholders_match
+from mutt.logic.placeholders import placeholders_match, repair_placeholder_case
 
 # Share the MainFrame's logger so [OpenAI] traces land in mutt_debug.log.
 _logger = logging.getLogger("MUTT")
@@ -269,6 +269,7 @@ class AITranslator:
                     break
                 target = result_entries[entry_positions[id(entry)]]
                 src_text = entry.get('msgid', '') if form in (None, 0) else entry.get('source_plural', '')
+                translated_texts[k] = repair_placeholder_case(src_text, translated_texts[k])
                 # Updated against the current source - unless the placeholders
                 # disagree, which means the answer belongs to another string.
                 target['fuzzy'] = not placeholders_match(src_text, translated_texts[k])
@@ -407,7 +408,7 @@ class AITranslator:
             target = result_entries[job['index']]
             # Only an entry the model actually answered loses its fuzzy mark;
             # a cancelled run's untouched entries stay flagged as outdated.
-            text = final_translated_texts[k]
+            text = repair_placeholder_case(job['text'], final_translated_texts[k])
             # ...and only when its placeholders match the source: a mismatch
             # means the model copied an outdated or neighbouring translation.
             target['fuzzy'] = not placeholders_match(job['text'], text)
@@ -444,6 +445,9 @@ class AITranslator:
         prompt_lines = [
             f"Translate the following JSON array of strings from '{source_lang}' to '{target_lang}'.",
             "The translated strings in the output JSON array MUST be in the exact same order as the input array.",
+            "Copy every placeholder ({name}, %s, %d), markup tag (<b>, </b>) and line break exactly as it "
+            "appears in its source string: same spelling, same upper/lower case, nothing renamed, translated, "
+            "added or dropped. Do not add line breaks that the source string does not have.",
         ]
         if context:
             prompt_lines.append(f"Use this context for all translations: {context}")
@@ -734,7 +738,8 @@ class AITranslator:
             strict_system = (
                 "Output MUST be a single valid JSON object and nothing else. "
                 "The object must have a single key: 'translated_texts' whose value is an array with exactly "
-                f"{expected_count} strings. Do not include any commentary, metadata, or code fences."
+                f"{expected_count} strings. Do not include any commentary, metadata, or code fences. "
+                "Copy every placeholder, markup tag and line break exactly as in its source string, same case."
             )
             strict_user = json.dumps({"texts_to_translate": batch_texts}, ensure_ascii=False)
             try:
