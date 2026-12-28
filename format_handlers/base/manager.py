@@ -10,6 +10,15 @@ from .format_handler import FormatHandler, FormatHandlerError, ValidationError
 from .translation_unit import TranslationUnit
 
 
+# Formats that can be written without a file of the same kind to copy the
+# structure from, so any other format can be converted into them.
+CONVERSION_TARGETS = {
+    "Microsoft Word DOCX": ".docx",
+    "Plain Text": ".txt",
+    "GNU Gettext PO": ".po",
+}
+
+
 class FormatManager:
     """
     Central coordinator for all format operations.
@@ -145,6 +154,11 @@ class FormatManager:
             if not handler:
                 raise ValueError(f"Cannot determine format handler for: {file_path}")
         
+        source_path = options.get('source_path')
+        if source_path and Path(source_path).suffix.lower() not in handler.file_extensions:
+            self._prepare_conversion(units, handler, Path(source_path), file_path)
+            del options['source_path']
+
         # Validate before saving if requested
         if validate:
             validation = handler.validate(units)
@@ -167,6 +181,31 @@ class FormatManager:
         except Exception as e:
             raise FormatHandlerError(f"Error saving {file_path} with {handler.format_name}: {e}")
     
+    @staticmethod
+    def _prepare_conversion(units, handler, source_path: Path, file_path: Path) -> None:
+        """Make units loaded from another format writable by ``handler``, or
+        refuse before the destination is touched."""
+        if handler.format_name not in CONVERSION_TARGETS:
+            raise FormatHandlerError(
+                f"A {source_path.suffix} file cannot be saved as {file_path.suffix}. "
+                f"It can be converted to {', '.join(CONVERSION_TARGETS.values())}, "
+                f"or saved as {source_path.suffix}.")
+        seen = set()
+        for unit in units:
+            # "Name: text" lines keep the name; PO holds it as the context.
+            if unit.attributes.get("format_type") == "key_value" and handler.format_name == "Microsoft Word DOCX":
+                from ..generic.txt_handler import TXTHandler
+                unit.target = TXTHandler.key_value_line(unit, unit.attributes.get("separator", ": "))
+            # Plural translations live in msgstr[n], which only PO can hold.
+            if not unit.target and unit.attributes.get("target_plurals"):
+                unit.target = " | ".join(filter(None, unit.attributes["target_plurals"].values()))
+            # gettext rejects a file that repeats a source in the same context.
+            if (unit.context, unit.source) in seen:
+                unit.context = f"{unit.context} {unit.id}".strip()
+            seen.add((unit.context, unit.source))
+        if handler.format_name == "GNU Gettext PO":  # where an empty source is the header
+            units[:] = [unit for unit in units if unit.source.strip()]
+
     def get_supported_formats(self) -> Dict[str, FormatHandler]:
         """
         Get all supported formats.

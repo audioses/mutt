@@ -2,9 +2,25 @@ import wx
 import os
 import json
 from pathlib import Path
+from format_handlers.base.manager import CONVERSION_TARGETS
 from format_handlers.compatibility import LegacyCompatibilityAdapter
 from .entry_filter import merge_reviewed_entries
 from ..constants import PROJECT_FILE_EXT
+
+def open_source_file(frame, path):
+    """Load a file to translate. Raises, with the open document intact, when it can't."""
+    translation_units, handler = frame.format_manager.load_file(path)
+    frame.po_file_path = path
+    frame.last_save_path = None  # fresh source → ask where to save first time
+    # Take the target language from the file (PO "Language:" header) when it has one.
+    frame.target_language = next((u.target_language for u in translation_units if u.target_language), frame.target_language)
+    frame.all_po_entries = LegacyCompatibilityAdapter.to_legacy_format(translation_units)
+    # The previous file's entries would otherwise be saved into this one.
+    frame.translated_po_entries = []
+    frame.current_entry_index = 0
+    frame.highest_reviewed_index = -1
+    frame.file_type = handler.format_name if handler else 'unknown'
+    frame.show_translation_interface()
 
 def on_open_file(frame, event):
     # Projects fold into "All Supported Files" so the dialog opens showing every
@@ -20,14 +36,7 @@ def on_open_file(frame, event):
                     _load_project_file(frame, path)
                     frame.show_review_interface()
                 else:
-                    frame.po_file_path = path
-                    frame.last_save_path = None  # fresh source → ask where to save first time
-                    translation_units, handler = frame.format_manager.load_file(path)
-                    # Take the target language from the file (PO "Language:" header) when it has one.
-                    frame.target_language = next((u.target_language for u in translation_units if u.target_language), frame.target_language)
-                    frame.all_po_entries = LegacyCompatibilityAdapter.to_legacy_format(translation_units)
-                    frame.file_type = handler.format_name if handler else 'unknown'
-                    frame.show_translation_interface()
+                    open_source_file(frame, path)
             except Exception as e:
                 wx.MessageBox(f"Error loading file: {e}", "Error", wx.OK | wx.ICON_ERROR)
 
@@ -44,14 +53,7 @@ def on_open_project(frame, event):
                     _load_project_file(frame, path)
                     frame.show_review_interface()
                 else:
-                    frame.po_file_path = path
-                    frame.last_save_path = None  # fresh source → ask where to save first time
-                    translation_units, handler = frame.format_manager.load_file(path)
-                    # Take the target language from the file (PO "Language:" header) when it has one.
-                    frame.target_language = next((u.target_language for u in translation_units if u.target_language), frame.target_language)
-                    frame.all_po_entries = LegacyCompatibilityAdapter.to_legacy_format(translation_units)
-                    frame.file_type = handler.format_name if handler else 'unknown'
-                    frame.show_translation_interface()
+                    open_source_file(frame, path)
             except Exception as e:
                 wx.MessageBox(f"Error loading project: {e}", "Error", wx.OK | wx.ICON_ERROR)
 
@@ -127,6 +129,31 @@ def _notify_saved(frame, output_path, silent=False):
         pass
     if not silent:
         wx.MessageBox(f"Saved to: {output_path}", "Success", wx.OK | wx.ICON_INFORMATION)
+
+def on_convert(frame, event):
+    """Write a copy of the open document in another format. The translation is
+    used where there is one, the source text where there isn't. Ctrl+S keeps
+    going to the file it went to before."""
+    if not frame.all_po_entries:
+        wx.MessageBox("Open the file you want to convert first.", "Convert", wx.OK | wx.ICON_INFORMATION)
+        return
+    frame.save_current_entry_changes()
+    wildcard = "|".join(f"{name} (*{ext})|*{ext}" for name, ext in CONVERSION_TARGETS.items())
+    source_path = frame.po_file_path or ""  # a recovered session may have lost it
+    base = os.path.splitext(os.path.basename(source_path))[0]
+    with wx.FileDialog(frame, "Convert to Another Format", defaultFile=f"{base}_converted",
+                       wildcard=wildcard, style=wx.FD_SAVE | wx.FD_OVERWRITE_PROMPT) as dlg:
+        if dlg.ShowModal() != wx.ID_OK:
+            return
+        output_path = dlg.GetPath()
+    try:
+        document = merge_reviewed_entries(frame.all_po_entries, frame.translated_po_entries)
+        units = LegacyCompatibilityAdapter.from_legacy_format(document)
+        frame.format_manager.save_file(units, Path(output_path), source_path=source_path and Path(source_path))
+    except Exception as e:
+        wx.MessageBox(f"Error converting file: {e}", "Error", wx.OK | wx.ICON_ERROR)
+        return
+    wx.MessageBox(f"Converted copy saved to: {output_path}", "Success", wx.OK | wx.ICON_INFORMATION)
 
 def on_save_project(frame, event):
     if not frame.translated_po_entries:

@@ -1,5 +1,8 @@
 import wx
 
+from mutt.logic.file_operations import on_convert
+from mutt.ui.dialogs.ocr import on_read_text
+from mutt.ui.dialogs.word_images import on_word_images
 from mutt.updater import check_for_updates
 
 def create_menu_bar(frame):
@@ -7,9 +10,11 @@ def create_menu_bar(frame):
     file_menu = wx.Menu()
     open_item = file_menu.Append(wx.ID_OPEN, "&Open Source File...\tCtrl+O")
     open_project_item = file_menu.Append(wx.ID_ANY, "Open &Project...")
+    ocr_item = file_menu.Append(wx.ID_ANY, "Read &Text from Image or PDF (OCR)...")
     file_menu.AppendSeparator()
     save_item = file_menu.Append(wx.ID_SAVE, "&Save Final Translation\tCtrl+S")
     save_as_item = file_menu.Append(wx.ID_SAVEAS, "Save Final Translation &As...\tCtrl+Shift+S")
+    convert_item = file_menu.Append(wx.ID_ANY, "&Convert to Another Format...")
     save_project_item = file_menu.Append(wx.ID_ANY, "Save P&roject As...")
     file_menu.AppendSeparator()
     load_ignore_item = file_menu.Append(wx.ID_ANY, "Load &Ignore List...") # NEW: Load ignore rules
@@ -29,6 +34,7 @@ def create_menu_bar(frame):
     export_exclusion_rules_item = tools_menu.Append(wx.ID_ANY, "Export Exclusion R&ules...") # NEW: Export exclusion rules
     tools_menu.AppendSeparator()
     stats_item = tools_menu.Append(wx.ID_ANY, "Translation &Statistics...\tCtrl+T")
+    images_item = tools_menu.Append(wx.ID_ANY, "&Pictures in a Word Document...")
     menu_bar.Append(tools_menu, "&Tools")
 
     help_menu = wx.Menu()
@@ -42,6 +48,9 @@ def create_menu_bar(frame):
     frame.Bind(wx.EVT_MENU, frame.on_save_changes, save_item)
     frame.Bind(wx.EVT_MENU, frame.on_save_as, save_as_item)
     frame.Bind(wx.EVT_MENU, frame.on_save_project, save_project_item)
+    frame.Bind(wx.EVT_MENU, lambda event: on_convert(frame, event), convert_item)
+    frame.Bind(wx.EVT_MENU, lambda event: on_read_text(frame), ocr_item)
+    frame.Bind(wx.EVT_MENU, lambda event: on_word_images(frame), images_item)
     frame.Bind(wx.EVT_MENU, frame.on_load_ignore_list, load_ignore_item) # NEW: Bind ignore list
     frame.Bind(wx.EVT_MENU, frame.on_exit, exit_item)
     frame.Bind(wx.EVT_MENU, frame.on_api_settings, api_item)

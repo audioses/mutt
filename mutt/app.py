@@ -331,8 +331,10 @@ class MainFrame(wx.Frame):
                 self._recreate_ui_after_settings_change()
                 self.logger.debug("Returned from _recreate_ui_after_settings_change.")
             elif not self.config.get("providers"):
-                self.logger.debug("No providers configured. Closing application.")
-                self.Close()
+                # Editing, converting and picture removal all work without AI.
+                self.logger.debug("No providers configured. Continuing without AI.")
+                if not self.po_file_path:
+                    self.show_main_app_content()
             else:
                 self.logger.debug("API Setup Dialog cancelled or failed, but providers exist.")
 
@@ -712,11 +714,13 @@ class MainFrame(wx.Frame):
                     # unusable row before, so any advice had to be copy-pasted.
                     lines = [ln.strip() for ln in str(event.result).splitlines() if ln.strip()]
                 if lines:
+                    self._tool_has_result = True
                     self.tool_results_list.Set(lines)
                     # Pre-select and focus so Enter replaces the translation
                     # straight away instead of doing nothing.
                     self.tool_results_list.SetSelection(0)
-                    self.tool_results_list.SetFocus()
+                    if self._on_tool_entry():
+                        self.tool_results_list.SetFocus()  # else they moved on and may be typing
                 self.tool_button.Enable(True)
 
         except Exception as e:
@@ -1008,9 +1012,28 @@ class MainFrame(wx.Frame):
         else: event.Skip()
     def on_variation_select(self, event):
         selected_text = self.tool_results_list.GetStringSelection()
-        if selected_text: self.tgt_text_ctrl.SetValue(re.sub(r"^\d+\.\s*", "", selected_text))
+        if not selected_text or not self._tool_has_result:
+            return  # "Processing..." or an error, not a translation
+        if not self._on_tool_entry():
+            wx.MessageBox(f"This result is for entry {self._tool_index + 1}. Go back to that entry to use it.",
+                          "Different entry", wx.OK | wx.ICON_INFORMATION)
+            return
+        if "Variations" in self._tool_name:  # numbered by the model
+            selected_text = re.sub(r"^\d+\.\s+", "", selected_text)
+        self.tgt_text_ctrl.SetValue(selected_text)
+
+    def _on_tool_entry(self):
+        """Is the entry the tool ran on, in this same document, still shown?"""
+        return (self.current_entry_index < len(self.translated_po_entries)
+                and self.translated_po_entries[self.current_entry_index] is self._tool_entry
+                and self.current_plural_form == self._tool_form)
 
     def on_tool_execute(self, event):
+        self.save_current_entry_changes()  # tools read the entry, not the text box
+        self._tool_name = self.chat_mode_radio.GetStringSelection()
+        self._tool_index, self._tool_form = self.current_entry_index, self.current_plural_form
+        self._tool_entry = self.translated_po_entries[self._tool_index]
+        self._tool_has_result = False
         self.tool_button.Disable(); self.tool_results_list.Clear(); self.tool_results_list.Append("Processing...")
         threading.Thread(target=run_tool_thread, args=(self,), daemon=True).start()
     def on_prev_entry(self, event):

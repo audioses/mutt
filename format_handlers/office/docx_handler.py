@@ -6,6 +6,10 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from docx import Document
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from docx.text.paragraph import Paragraph
+from docx.text.run import Run
 
 from ..base.format_handler import (
     FormatCapabilities,
@@ -18,6 +22,27 @@ from ._zip_safety import OfficeZipBombError, assert_safe_office_zip
 
 
 _ZIP_MAGIC = b"PK\x03\x04"
+_TEXT_TAGS = {qn(f"w:{name}") for name in ("t", "tab", "ptab", "br", "cr", "noBreakHyphen")}
+
+
+def _text_nodes(run) -> list:
+    """The run's text content; pictures, fields and page breaks are not text."""
+    return [el for el in run if el.tag in _TEXT_TAGS
+            and el.get(qn("w:type")) not in ("page", "column")]
+
+
+def _set_group_text(runs, text: str) -> None:
+    """Put ``text`` in the first text run of ``runs`` and take the old text out
+    of all of them, leaving every other element where it is."""
+    first = next(run for run in runs if _text_nodes(run))
+    at = first.index(_text_nodes(first)[0])
+    for run in runs:
+        for el in _text_nodes(run):
+            run.remove(el)
+    scratch = OxmlElement("w:r")
+    Run(scratch, None).text = text
+    for offset, el in enumerate(list(scratch)):
+        first.insert(at + offset, el)
 
 
 class DocxHandler(FormatHandler):
@@ -76,16 +101,24 @@ class DocxHandler(FormatHandler):
 
         units: List[TranslationUnit] = []
 
-        # Top-level paragraphs.
-        for p_idx, paragraph in enumerate(document.paragraphs):
-            unit = self._paragraph_to_unit(paragraph, unit_id=f"p{p_idx}")
-            if unit is not None:
-                units.append(unit)
-
-        # Paragraphs inside tables.
-        for t_idx, table in enumerate(document.tables):
+        # In reading order, so a table's text stays between the paragraphs
+        # around it. Addresses still count paragraphs and tables separately.
+        p_count = t_count = 0
+        for block in document.iter_inner_content():
+            if isinstance(block, Paragraph):
+                unit = self._paragraph_to_unit(block, unit_id=f"p{p_count}")
+                p_count += 1
+                if unit is not None:
+                    units.append(unit)
+                continue
+            t_idx, table = t_count, block
+            seen_cells = set()  # a merged cell is returned once per grid position
+            t_count += 1
             for r_idx, row in enumerate(table.rows):
                 for c_idx, cell in enumerate(row.cells):
+                    if cell._tc in seen_cells:
+                        continue
+                    seen_cells.add(cell._tc)
                     for p_idx, paragraph in enumerate(cell.paragraphs):
                         unit_id = f"t{t_idx}.r{r_idx}.c{c_idx}.p{p_idx}"
                         unit = self._paragraph_to_unit(paragraph, unit_id=unit_id)
@@ -115,7 +148,11 @@ class DocxHandler(FormatHandler):
     ) -> None:
         source_path = options.get("source_path")
         try:
-            if source_path is not None and Path(source_path).exists():
+            if source_path is not None:
+                if not Path(source_path).exists():
+                    raise FormatHandlerError(
+                        f"The original document, {source_path}, is missing. Without it the layout, tables and "
+                        "pictures would be lost. Put it back and save again.")
                 document = Document(str(source_path))
             else:
                 document = Document()
@@ -143,9 +180,7 @@ class DocxHandler(FormatHandler):
                             key = f"t{t_idx}.r{r_idx}.c{c_idx}.p{p_idx}"
                             unit = by_address.get(key)
                             if unit is not None:
-                                self._replace_paragraph_text(
-                                    paragraph, unit.target or unit.source
-                                )
+                                self._replace_paragraph_text(paragraph, unit.target or unit.source)
 
             document.save(str(file_path))
         except FormatHandlerError:
@@ -155,14 +190,59 @@ class DocxHandler(FormatHandler):
 
     @staticmethod
     def _replace_paragraph_text(paragraph, new_text: str) -> None:
-        """Replace the paragraph's text while keeping the first run's formatting."""
-        runs = list(paragraph.runs)
-        if not runs:
+        """Replace the paragraph's text, keeping its pictures and links.
+
+        A link stays on its own words when the new text still contains them (a
+        URL, a name). Otherwise the whole paragraph becomes the link: the
+        wording is a translation, so nothing says which words it belongs to.
+        shortcut: with several links whose words are gone or reordered only
+        the first survives; mark links in the source text if that matters.
+        """
+        if new_text == paragraph.text:
+            return  # untouched paragraphs keep all their formatting
+
+        # Runs of plain text between links, and each link's own runs.
+        groups = []  # [link element or None, [runs]]
+        for child in paragraph._p:
+            if child.tag == qn("w:hyperlink"):
+                groups.append([child, child.findall(qn("w:r"))])
+            elif child.tag == qn("w:r"):
+                if not groups or groups[-1][0] is not None:
+                    groups.append([None, []])
+                groups[-1][1].append(child)
+        groups = [g for g in groups if any(Run(run, None).text for run in g[1])]
+        if not groups:
             paragraph.add_run(new_text)
             return
-        runs[0].text = new_text
-        for extra in runs[1:]:
-            extra.text = ""
+        links = [g for g in groups if g[0] is not None]
+
+        pieces, rest = [], new_text  # text before each link, then the tail
+        for _, runs in links:
+            before, found, rest = rest.partition("".join(Run(r, None).text for r in runs))
+            if not found:
+                pieces = None
+                break
+            pieces.append(before)
+
+        if not links or pieces is None:
+            keep = (links or groups)[0]
+            for group in groups:
+                _set_group_text(group[1], new_text if group is keep else "")
+            return
+
+        pieces.append(rest)
+        for n, piece in enumerate(pieces):
+            start = groups.index(links[n - 1]) + 1 if n else 0
+            end = groups.index(links[n]) if n < len(links) else len(groups)
+            if start < end:
+                _set_group_text(groups[start][1], piece)
+            elif piece:  # text on a side of the link that had none
+                run = OxmlElement("w:r")
+                Run(run, None).text = piece
+                if n < len(links):
+                    links[n][0].addprevious(run)
+                else:
+                    links[-1][0].addnext(run)
 
     # ---------------------------------------------------------------- validate
     def validate(self, units: List[TranslationUnit]) -> ValidationResult:

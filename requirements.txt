@@ -12,3 +12,5 @@ keyring
 openpyxl
 python-docx
 python-pptx
+Pillow
+pypdfium2>=5

@@ -95,6 +95,17 @@ MUTT works with the formats translators actually deal with:
 
 All formats preserve structure. You get back what you put in — translated.
 
+Any of them can also be converted to Word, plain text or PO: **File → Convert to Another Format**.
+
+---
+
+### Pictures and scans
+
+* **Read text from an image or PDF (OCR)** — pages that already contain text are read on your computer; scanned pages go to the AI model you chose, after asking you
+* **Pictures in a Word document** — hear a list of every picture with its alt text and the text next to it, then remove one or all of them, write alt text, or have AI describe the picture or read the text in it
+
+Removing a picture also deletes it from inside the file, so it is really gone.
+
 ---
 
 ### AI providers (bring your own)
@@ -129,6 +140,7 @@ No internet required for offline modes.
 
 While reviewing translations, MUTT gives you contextual AI tools:
 
+* Post-edit the translation
 * Generate variations
 * Explain differences
 * Check grammar and errors

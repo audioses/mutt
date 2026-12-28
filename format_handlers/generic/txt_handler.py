@@ -3,8 +3,9 @@ Handler for plain text (.txt) files with support for various common
 localization formats.
 """
 
+import codecs
+import locale
 import re
-import chardet
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 
@@ -51,7 +52,7 @@ class TXTHandler(FormatHandler):
         Loads translation units from a plain text file.
         Detects format (line-by-line, key-value, paragraph) automatically.
         """
-        encoding = options.get('encoding', self._detect_encoding(file_path))
+        encoding = options.get('encoding') or self._detect_encoding(file_path)
         
         try:
             with open(file_path, 'r', encoding=encoding, newline='') as f:
@@ -95,19 +96,27 @@ class TXTHandler(FormatHandler):
         separator = first_unit_attrs.get('separator', ': ')
 
         try:
-            with open(file_path, 'w', encoding=encoding, newline=line_ending) as f:
-                if format_type == 'key_value':
-                    for unit in units:
-                        if unit.source or unit.target: # Preserve empty lines if they were loaded
-                            f.write(f"{unit.context}{separator}{unit.target or unit.source}\n")
-                        else:
-                            f.write("\n")
-                elif format_type == 'paragraph':
-                    f.write(line_ending.join(unit.target or unit.source for unit in units))
-                else: # line-by-line
-                    f.write(line_ending.join(unit.target or unit.source for unit in units))
+            if format_type == 'key_value':
+                text = ''.join(self.key_value_line(unit, separator) + '\n' for unit in units)
+            else:
+                between = '\n\n' if format_type == 'paragraph' else '\n'
+                text = between.join(unit.target or unit.source for unit in units)
+            text = text.replace('\r\n', '\n').replace('\n', line_ending)
+            try:
+                data = text.encode(encoding)
+            except UnicodeEncodeError:  # e.g. Turkish into a Western European file
+                data = text.encode('utf-8')
+            Path(file_path).write_bytes(data)  # only once nothing can fail to encode
         except IOError as e:
             raise FormatHandlerError(f"Failed to write to {file_path}: {e}")
+
+    @staticmethod
+    def key_value_line(unit: TranslationUnit, separator: str) -> str:
+        text = unit.target or unit.source
+        # Lines without a key, blank ones too, were loaded under a made-up one.
+        if re.fullmatch(r'L\d+_COMMENT', unit.context or ''):
+            return text
+        return f"{unit.context}{separator}{text}"
 
     def validate(self, units: List[TranslationUnit]) -> ValidationResult:
         """
@@ -129,55 +138,21 @@ class TXTHandler(FormatHandler):
         return result
 
     def _detect_encoding(self, file_path: Path) -> str:
-        """Detects file encoding using chardet."""
-        with open(file_path, 'rb') as f:
-            raw_data = f.read(1024) # Read first 1KB for detection
-        
-        # Handle BOM
-        if raw_data.startswith(b'\xef\xbb\xbf'):
+        """The BOM's encoding, else UTF-8, else the Windows ANSI code page."""
+        raw_data = Path(file_path).read_bytes()
+        if raw_data.startswith(codecs.BOM_UTF8):
             return 'utf-8-sig'
-        if raw_data.startswith(b'\xff\xfe'):
-            return 'utf-16-le'
-        if raw_data.startswith(b'\xfe\xff'):
-            return 'utf-16-be'
-
-        # This is a more aggressive binary detection.
-        # If any byte falls outside the common ASCII printable range and it's not
-        # a common whitespace/control character, then it's likely binary.
-        text_friendly_control_chars = {0x09, 0x0A, 0x0D}  # Tab, LF, CR
-        for byte_val in raw_data:
-            if not (0x20 <= byte_val <= 0x7E or byte_val in text_friendly_control_chars):
-                # If it's outside printable ASCII and not a text-friendly control char,
-                # check if it's a non-text control character.
-                if not (0x00 <= byte_val <= 0x08 or 0x0B <= byte_val <= 0x0C or 0x0E <= byte_val <= 0x1F):
-                    # This is likely a binary byte.
-                    raise FormatHandlerError(
-                        f"File {file_path} appears to be binary (contains non-text byte 0x{byte_val:02x}). "
-                        "Cannot be processed as plain text."
-                    )
-
-        # Try decoding as UTF-8 first, as it's the most common and strict.
-        try:
-            raw_data.decode('utf-8')
-            return 'utf-8'
-        except UnicodeDecodeError:
-            pass  # Not UTF-8, proceed to chardet
-
-        result = chardet.detect(raw_data)
-        encoding = result['encoding']
-        confidence = result['confidence']
-
-        # If chardet provides a confident encoding, use it.
-        if encoding and confidence > 0.7:
-            return encoding
-        
-        # If chardet is not confident, try a fallback like latin-1
-        try:
-            raw_data.decode('latin-1')
-            return 'latin-1'
-        except UnicodeDecodeError:
-            # If it can't be decoded even with latin-1, it's likely binary
-            raise FormatHandlerError(f"File {file_path} appears to be binary or has an unsupported encoding. Cannot be processed as plain text.")
+        if raw_data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+            return 'utf-16'
+        if b'\0' in raw_data:
+            raise FormatHandlerError(f"File {file_path} appears to be binary. Cannot be processed as plain text.")
+        for encoding in ('utf-8', locale.getpreferredencoding(False)):
+            try:
+                raw_data.decode(encoding)
+                return encoding
+            except UnicodeDecodeError:
+                continue
+        return 'latin-1'
 
     def _detect_format(self, content: str) -> (str, Optional[str]):
         """Analyzes content to determine the most likely text format."""

@@ -1,5 +1,6 @@
 # ai_translator.py
 
+import base64
 import json
 import logging
 import time
@@ -975,6 +976,35 @@ class AITranslator:
                 return response.choices[0].message.content, usage
 
         return "", usage
+
+    # Providers whose chat API takes pictures. Local vision models work through
+    # the custom provider, pointed at LM Studio, Ollama or llama.cpp.
+    VISION_PROVIDERS = ("OpenAI GPT", "OpenRouter", "Custom (OpenAI-Compatible)", "Google Gemini")
+
+    def read_image(self, prompt, image, mime):
+        """Ask the model about one picture. Raises on failure, unlike
+        ``_execute_single_prompt``: the answer goes into the user's document,
+        where an error message must never be mistaken for text."""
+        if self.api_provider not in self.VISION_PROVIDERS:
+            raise RuntimeError(f"{self.api_provider} cannot read pictures.")
+        self._initialize_client()
+        if self.api_provider == "Google Gemini":
+            response = self._client.generate_content([prompt, {"mime_type": mime, "data": image}])
+            text = response.text
+            reason = getattr(response.candidates[0].finish_reason, "name", "")
+        else:
+            url = f"data:{mime};base64,{base64.b64encode(image).decode('ascii')}"
+            response = self._openai_chat_create([{"role": "user", "content": [
+                {"type": "text", "text": prompt},
+                {"type": "image_url", "image_url": {"url": url}},
+            ]}])
+            text = response.choices[0].message.content
+            reason = getattr(response.choices[0], "finish_reason", "")
+        if str(reason).lower() in ("length", "max_tokens"):
+            raise RuntimeError("The model stopped before it reached the end of the picture's text.")
+        if not (text or "").strip():
+            raise RuntimeError("The model returned no text for this picture.")
+        return text.strip()
 
     def _execute_single_prompt(self, prompt):
         self._initialize_client() # Ensure client is initialized before executing single prompt

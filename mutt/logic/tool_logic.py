@@ -3,6 +3,7 @@ from ai_translator import AITranslator
 from mutt.constants import ResultEvent
 import yaml
 from pathlib import Path
+from mutt.logic.plurals import source_for_form, target_for_form
 from mutt.ui.dynamic_panel import get_data_from_controls
 
 def run_tool_thread(parent_frame):
@@ -63,8 +64,8 @@ def run_tool_thread(parent_frame):
                 # Prepare data for the mode
                 entry = parent_frame.translated_po_entries[parent_frame.current_entry_index]
                 data = {
-                    "source_text": entry["msgid"],
-                    "target_text": entry["msgstr"],
+                    "source_text": source_for_form(entry, parent_frame.current_plural_form),
+                    "target_text": target_for_form(entry, parent_frame.current_plural_form),
                     "selected_text": entry["msgid"]  # Default to source text
                 }
                 

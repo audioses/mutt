@@ -8,6 +8,7 @@ Supports:
 - Preserving structure and comments via special keys.
 """
 
+import copy
 import json
 from pathlib import Path
 from typing import List, Dict, Any, Optional
@@ -127,8 +128,16 @@ class JSONHandler(FormatHandler):
             file_path.write_text('{}', encoding='utf-8')
             return
 
-        # Use the structure from the first unit's metadata
-        output_data = units[0].format_metadata.get('original_structure', {})
+        # The app's entries don't carry the structure, so reread the source file.
+        output_data = copy.deepcopy(units[0].format_metadata.get('original_structure'))
+        if output_data is None:
+            source_path = options.get('source_path')
+            if not source_path or not Path(source_path).exists():
+                raise FormatHandlerError("The original JSON file is needed to save this translation, and it is missing.")
+            try:
+                output_data = json.loads(Path(source_path).read_text(encoding='utf-8'))
+            except ValueError as e:
+                raise FormatHandlerError(f"Invalid JSON in {source_path}: {e}") from e
         
         # Create a dictionary for quick lookup of units by ID
         unit_map = {unit.id: unit for unit in units}
@@ -158,8 +167,6 @@ class JSONHandler(FormatHandler):
                         data[key] = [t.strip() for t in unit.target.split('|')]
                     else:
                         data[key] = unit.target
-                else:
-                    data[key] = unit.source # Fallback to source if target is empty
 
 
     def validate(self, units: List[TranslationUnit]) -> ValidationResult:
