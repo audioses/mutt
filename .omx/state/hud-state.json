@@ -1,6 +1,0 @@
-{
-  "last_turn_at": "2026-12-28T09:27:40.185Z",
-  "turn_count": 6,
-  "last_progress_at": "2026-12-28T09:27:40.185Z",
-  "last_agent_output": "## 1. Correctness\n\n**High priority**\n\n- `mutt/ui/dialogs/word_images.py:139,158` and `mutt/logic/ocr"
-}
