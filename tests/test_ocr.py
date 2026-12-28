@@ -7,7 +7,7 @@ from docx import Document
 from PIL import Image, ImageDraw
 
 from ai_translator import AITranslator
-from mutt.logic.ocr import encode_image, join_lines, load_pages, read_pages, write_docx
+from mutt.logic.ocr import PasswordNeeded, encode_image, join_lines, load_pages, read_pages, write_docx
 from mutt.modes.post_edit import PostEditMode
 
 
@@ -18,13 +18,17 @@ def pdf_with_text(*lines) -> bytes:
                "<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R"
                "/Resources<</Font<</F1 5 0 R>>>>>>",
                f"<</Length {len(ops)}>>stream\n{ops}\nendstream", "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"]
+    return build_pdf(objects)
+
+
+def build_pdf(objects) -> bytes:
     out, offsets = b"%PDF-1.4\n", []
     for n, obj in enumerate(objects, 1):
         offsets.append(len(out))
         out += f"{n} 0 obj{obj}endobj\n".encode()
     xref = len(out)
-    out += b"xref\n0 6\n0000000000 65535 f \n" + b"".join(b"%010d 00000 n \n" % o for o in offsets)
-    return out + f"trailer<</Size 6/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF".encode()
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1) + b"".join(b"%010d 00000 n \n" % o for o in offsets)
+    return out + f"trailer<</Size {len(objects) + 1}/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF".encode()
 
 
 def scan():
@@ -69,6 +73,51 @@ def test_lines_of_one_sentence_are_joined():
     assert join_lines("This sentence runs over\r\ntwo lines of the page.\r\nNext one.\r\nHead\r\nBody text") == (
         "This sentence runs over two lines of the page.\n\nNext one.\n\nHead\n\nBody text")
     assert join_lines("a long hyphen\x02\r\nated word") == "a long hyphenated word"
+
+
+def test_one_very_long_line_does_not_keep_sentences_split():
+    body = ["This line is one of many in a paragraph that", "keeps going over the lines of a normal page and"] * 8
+    text = join_lines("\r\n".join(["Table row " * 30] + body + ["ends here."]))
+    assert text.count("\n\n") <= 1
+
+
+def test_text_layer_of_unmapped_letters_goes_to_the_model(tmp_path):
+    (tmp_path / "g.pdf").write_bytes(pdf_with_text(r"\001\004\005\006\007 \010\004\006"))
+    assert callable(load_pages(tmp_path / "g.pdf")[0])
+
+
+def test_a_few_symbol_bullets_are_not_garbled(tmp_path):
+    (tmp_path / "b.pdf").write_bytes(pdf_with_text(r"\001 First point of the list", r"\001 Second point of it"))
+    assert "First point" in load_pages(tmp_path / "b.pdf")[0]
+
+
+def test_filled_form_values_are_read(tmp_path):
+    from pypdfium2 import PdfDocument
+
+    look = "BT /F1 12 Tf 2 5 Td (Phoebe) Tj ET"
+    objects = ["<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[6 0 R]>>>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>",
+               "<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R/Annots[6 0 R]"
+               "/Resources<</Font<</F1 5 0 R>>>>>>",
+               "<</Length 35>>stream\nBT /F1 12 Tf 50 700 Td (Name:) Tj ET\nendstream",
+               "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+               "<</Type/Annot/Subtype/Widget/FT/Tx/T(n)/V(Phoebe)/F 4/Rect[100 695 300 715]/AP<</N 7 0 R>>>>",
+               f"<</Type/XObject/Subtype/Form/BBox[0 0 200 20]/Resources<</Font<</F1 5 0 R>>>>/Length {len(look)}>>"
+               f"stream\n{look}\nendstream"]
+    (tmp_path / "f.pdf").write_bytes(build_pdf(objects))
+    assert "Phoebe" not in PdfDocument(tmp_path / "f.pdf")[0].get_textpage().get_text_range()
+    assert "Phoebe" in load_pages(tmp_path / "f.pdf")[0]
+
+
+def test_locked_pdf_asks_for_its_password(tmp_path, monkeypatch):
+    import pypdfium2
+    from pypdfium2.raw import FPDF_ERR_PASSWORD
+
+    def locked(path, password=None):
+        raise pypdfium2.PdfiumError("locked", err_code=FPDF_ERR_PASSWORD)
+
+    monkeypatch.setattr(pypdfium2, "PdfDocument", locked)
+    with pytest.raises(PasswordNeeded):
+        load_pages(tmp_path / "x.pdf")
 
 
 def pictures(*names):

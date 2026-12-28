@@ -52,29 +52,50 @@ def encode_image(image) -> tuple:
     return out.getvalue(), "image/jpeg"
 
 
-def load_pages(path) -> List[Page]:
+class PasswordNeeded(Exception):
+    """The PDF is locked, or the password given is wrong."""
+
+
+def load_pages(path, password=None) -> List[Page]:
     path = Path(path)
     if path.suffix.lower() == ".pdf":
-        return _pdf_pages(path)
+        return _pdf_pages(path, password)
     with Image.open(path) as image:
         # A fax or scanner TIFF holds one page per frame; a GIF's are animation.
         frames = ImageSequence.Iterator(image) if image.format == "TIFF" else [image]
         return [lambda frame=frame.copy(): encode_image(frame) for frame in frames]
 
 
-def _pdf_pages(path: Path) -> List[Page]:
+def _pdf_pages(path: Path, password) -> List[Page]:
     import pypdfium2 as pdfium
+    from pypdfium2.raw import FPDF_ERR_PASSWORD
 
     pages: List[Page] = []
-    pdf = pdfium.PdfDocument(path)
-    for page in pdf:
+    try:
+        pdf = pdfium.PdfDocument(path, password=password)
+    except pdfium.PdfiumError as exc:
+        if exc.err_code == FPDF_ERR_PASSWORD:
+            raise PasswordNeeded from exc
+        raise
+    pdf.init_forms()
+    for number, page in enumerate(pdf):
+        if pdf.formenv:
+            page.flatten()  # what was typed into a form is not page text until then,
+            page = pdf[number]  # and only shows once the page is loaded again
         text = page.get_textpage().get_text_range().strip()
-        if text and not _is_scan(page):
+        if text and not _is_garbled(text) and not _is_scan(page):
             pages.append(join_lines(text))
         else:
             pages.append(lambda page=page: encode_image(
                 page.render(scale=_MAX_SIDE / max(page.get_size())).to_pil()))
     return pages
+
+
+def _is_garbled(text: str) -> bool:
+    """Some PDFs number their letters without saying which is which. The page
+    looks right, but its text comes out as control and private-use characters."""
+    odd = re.findall(r"[\x00\x01\x03-\x08\x0b\x0c\x0e-\x1f\ufffd\ue000-\uf8ff]", text)
+    return len(odd) > len(text) / 10
 
 
 def _is_scan(page) -> bool:
@@ -96,16 +117,21 @@ def join_lines(text: str) -> str:
     shortcut: a guess from line length and end punctuation; use the PDF's own
     layout data if real files come out badly joined.
     """
-    lines = [line.strip() for line in re.sub(r"[\x02\ufffe]\s*", "", text).splitlines()]
-    full = max((len(line) for line in lines), default=0) * 0.7
+    # \x02 and \ufffe mark a word broken at the line end.
+    lines = [line.strip() for line in re.sub(r"[\x02\ufffe](?=[^\r\n])", "", text).splitlines()]
+    lengths = sorted(len(line) for line in lines if line)
+    # Not the longest line: one wide table row would keep every sentence split.
+    full = lengths[len(lengths) * 9 // 10] * 0.6 if lengths else 0
     out, previous = [], ""
     for line in lines:
-        if previous and line and len(previous) >= full and not previous.endswith((".", "!", "?", ":", ";")):
+        if line and previous.endswith(("\x02", "\ufffe")):
+            out[-1] = out[-1][:-1] + line
+        elif previous and line and len(previous) >= full and not previous.endswith((".", "!", "?", ":", ";")):
             out[-1] += " " + line
         elif line:
             out.append(line)
         previous = line
-    return "\n\n".join(out)
+    return re.sub(r"[\x02\ufffe]", "", "\n\n".join(out))
 
 
 def read_pages(pages: List[Page], read_image, done: List[str], failed: List[str],

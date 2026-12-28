@@ -4,7 +4,7 @@ import os
 import wx
 
 from mutt.logic.file_operations import open_source_file
-from mutt.logic.ocr import IMAGE_EXTENSIONS, load_pages, read_pages, write_docx
+from mutt.logic.ocr import IMAGE_EXTENSIONS, PasswordNeeded, load_pages, read_pages, write_docx
 from mutt.ui.ai_vision import make_reader, run_with_progress
 
 _TITLE = "Read Text"
@@ -18,8 +18,9 @@ def on_read_text(frame):
             return
         path = dlg.GetPath()
     try:
-        with wx.BusyCursor():
-            pages = load_pages(path)
+        pages = _load(frame, path)
+        if pages is None:
+            return
     except Exception as e:
         wx.MessageBox(f"Could not open {os.path.basename(path)}: {e}", "Error", wx.OK | wx.ICON_ERROR)
         return
@@ -34,7 +35,7 @@ def on_read_text(frame):
         read_image = translator.read_image
         rest = len(pages) - to_send
         already = f" The other {rest} already contain text and stay on this computer." if rest else ""
-        if wx.MessageBox(f"{to_send} of {len(pages)} pages are pictures and will be sent to {where}. "
+        if wx.MessageBox(f"{to_send} of {len(pages)} pages are pictures, or hold text only AI can read, and will be sent to {where}. "
                          f"Your provider may charge for this.{already}\n\nContinue?",
                          _TITLE, wx.YES_NO | wx.ICON_QUESTION) != wx.YES:
             return
@@ -69,6 +70,22 @@ def on_read_text(frame):
             open_source_file(frame, out)
         except Exception as e:
             wx.MessageBox(f"Error loading file: {e}", "Error", wx.OK | wx.ICON_ERROR)
+
+
+def _load(frame, path):
+    """The file's pages, asking for its password until it fits. None if cancelled."""
+    password, message = None, f"{os.path.basename(path)} is locked. Password:"
+    while True:
+        try:
+            with wx.BusyCursor():
+                return load_pages(path, password)
+        except PasswordNeeded:
+            if password is not None:
+                message = "That password did not open the file. Password:"
+        with wx.PasswordEntryDialog(frame, message, _TITLE) as dlg:
+            if dlg.ShowModal() != wx.ID_OK:
+                return None
+            password = dlg.GetValue()
 
 
 def _save(frame, source, done):

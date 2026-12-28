@@ -136,7 +136,6 @@ class DocxHandler(FormatHandler):
         unit.status = TranslationStatus.NEW
         unit.original_format = self.format_name
         unit.attributes["docx_address"] = unit_id
-        unit.attributes["docx_style"] = paragraph.style.name if paragraph.style else None
         return unit
 
     # -------------------------------------------------------------------- save
